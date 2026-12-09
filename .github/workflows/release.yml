@@ -1,0 +1,42 @@
+name: Publish Extension Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "manifest.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read version from manifest.json
+        id: version
+        run: |
+          VERSION=$(node -p "require('./manifest.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Package extension zip
+        run: |
+          zip -r "canvas-hw-classwork-scanner-v${{ steps.version.outputs.version }}.zip" . \
+            -x ".git/*" ".github/*" ".gitignore" ".DS_Store" "*.zip"
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: "Canvas HW & Classwork Scanner ${{ steps.version.outputs.tag }}"
+          body: |
+            ### How to Install / Update
+            1. Download **`canvas-hw-classwork-scanner-v${{ steps.version.outputs.version }}.zip`** below and unzip it.
+            2. Open `chrome://extensions`, turn on **Developer mode**, and click **Load unpacked** (or replace your existing folder and click **↻ Reload**).
+          files: "canvas-hw-classwork-scanner-v${{ steps.version.outputs.version }}.zip"

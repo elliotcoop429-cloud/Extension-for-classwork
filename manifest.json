@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Canvas HW & Classwork Scanner",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Scans Canvas for Homework, Classwork, and Tests, and scans My Pinecrest (Blackbaud) for grades.",
   "permissions": [
     "activeTab",
@@ -11,7 +11,8 @@
   ],
   "host_permissions": [
     "*://*.instructure.com/*",
-    "*://*.myschoolapp.com/*"
+    "*://*.myschoolapp.com/*",
+    "https://raw.githubusercontent.com/*"
   ],
   "action": {
     "default_popup": "popup.html",

@@ -907,4 +907,36 @@ copyAllBtn.addEventListener("click", async () => {
   showToast("Copied to clipboard!");
 });
 
+const GH_REPO = "elliotcoop429-cloud/Extension-for-classwork";
+
+function isNewerVersion(remoteVer, localVer) {
+  const r = String(remoteVer || "").split(".").map(Number);
+  const l = String(localVer || "").split(".").map(Number);
+  for (let i = 0; i < Math.max(r.length, l.length); i++) {
+    const rv = r[i] || 0;
+    const lv = l[i] || 0;
+    if (rv > lv) return true;
+    if (rv < lv) return false;
+  }
+  return false;
+}
+
+async function checkForExtensionUpdate() {
+  try {
+    const localVer = chrome.runtime.getManifest().version;
+    const manifestUrl = `https://raw.githubusercontent.com/${GH_REPO}/main/manifest.json`;
+    const res = await fetch(manifestUrl, { cache: "no-store" });
+    if (!res.ok) return;
+    const remoteManifest = await res.json();
+    if (isNewerVersion(remoteManifest?.version, localVer)) {
+      const releaseUrl = `https://github.com/${GH_REPO}/releases/latest`;
+      statusBanner.innerHTML = `New update <strong>v${remoteManifest.version}</strong> is available on GitHub (you have v${localVer}). <a href="${releaseUrl}" target="_blank" rel="noopener noreferrer" style="color: inherit; font-weight: 700; text-decoration: underline;">Download latest release</a>`;
+      statusBanner.classList.remove("hidden");
+    }
+  } catch (_) {
+    // Ignore offline/network errors
+  }
+}
+
 init();
+checkForExtensionUpdate();
