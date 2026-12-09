@@ -1,0 +1,910 @@
+const greetingEl = document.getElementById("greeting");
+const subtitleEl = document.getElementById("subtitle");
+const openCanvasLink = document.getElementById("openCanvasLink");
+const rescanBtn = document.getElementById("rescanBtn");
+const rescanText = document.getElementById("rescanText");
+const scanGradesBtn = document.getElementById("scanGradesBtn");
+const scanGradesText = document.getElementById("scanGradesText");
+const copyAllBtn = document.getElementById("copyAllBtn");
+
+const tasksView = document.getElementById("tasksView");
+const calendarView = document.getElementById("calendarView");
+const gradesView = document.getElementById("gradesView");
+
+const calendarLayout = document.getElementById("calendarLayout");
+const calDayPanel = document.getElementById("calDayPanel");
+const calWeekdays = document.getElementById("calWeekdays");
+const calMonthLabel = document.getElementById("calMonthLabel");
+const calGrid = document.getElementById("calGrid");
+const calPrevBtn = document.getElementById("calPrevBtn");
+const calTodayBtn = document.getElementById("calTodayBtn");
+const calNextBtn = document.getElementById("calNextBtn");
+const calSelectedTitle = document.getElementById("calSelectedTitle");
+const calSelectedCount = document.getElementById("calSelectedCount");
+const calSelectedSub = document.getElementById("calSelectedSub");
+const calDayList = document.getElementById("calDayList");
+
+const kpiTotal = document.getElementById("kpiTotal");
+const kpiDoneText = document.getElementById("kpiDoneText");
+const kpiUrgent = document.getElementById("kpiUrgent");
+const kpiOverdueText = document.getElementById("kpiOverdueText");
+const kpiHW = document.getElementById("kpiHW");
+const kpiCW = document.getElementById("kpiCW");
+
+const courseStrip = document.getElementById("courseStrip");
+const searchInput = document.getElementById("searchInput");
+const showDoneToggle = document.getElementById("showDoneToggle");
+const statusBanner = document.getElementById("statusBanner");
+const taskContainer = document.getElementById("taskContainer");
+const focusList = document.getElementById("focusList");
+const focusCount = document.getElementById("focusCount");
+
+const progressPct = document.getElementById("progressPct");
+const progressFill = document.getElementById("progressFill");
+const barHWCount = document.getElementById("barHWCount");
+const barHW = document.getElementById("barHW");
+const barCWCount = document.getElementById("barCWCount");
+const barCW = document.getElementById("barCW");
+const barQuizCount = document.getElementById("barQuizCount");
+const barQuiz = document.getElementById("barQuiz");
+
+const gradesMeta = document.getElementById("gradesMeta");
+const gradesBanner = document.getElementById("gradesBanner");
+const gradesGrid = document.getElementById("gradesGrid");
+const customBlackbaudHost = document.getElementById("customBlackbaudHost");
+
+const toast = document.getElementById("toast");
+
+let allItems = [];
+let allGrades = null;
+let checkedIds = new Set();
+let activeFilter = "all";
+let activeCourse = "all";
+let searchQuery = "";
+let showChecked = false;
+let calDate = new Date();
+let calMode = "month";
+let selectedDayKey = toDateKey(new Date());
+
+function toDateKey(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function setGreeting() {
+  const hr = new Date().getHours();
+  const part = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+  const dateStr = new Date().toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "short",
+    day: "numeric"
+  });
+  greetingEl.textContent = `${part} — Canvas Home`;
+  subtitleEl.textContent = `${dateStr} • Ready to scan`;
+}
+
+function formatTimeAgo(iso) {
+  if (!iso) return "just now";
+  const diffMin = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (diffMin < 1) return "just now";
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return `${Math.floor(diffHr / 24)}d ago`;
+}
+
+function getDueBucket(dueAt) {
+  if (!dueAt) return "no_date";
+  const now = new Date();
+  const due = new Date(dueAt);
+  if (due < now) return "overdue";
+
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfTomorrow = new Date(startOfToday.getTime() + 86400000);
+  const startOfNextWeek = new Date(startOfToday.getTime() + 7 * 86400000);
+
+  if (due < startOfTomorrow) return "today";
+  if (due < startOfNextWeek) return "week";
+  return "later";
+}
+
+function formatDueText(item) {
+  if (!item.dueAt) return item.dueLabel || "No due date";
+  const due = new Date(item.dueAt);
+  const now = new Date();
+  const diffMs = due.getTime() - now.getTime();
+  const absHours = Math.round(Math.abs(diffMs) / 3600000);
+
+  const dateStr = due.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const timeStr = due.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+  if (diffMs < 0) {
+    const overdueStr = absHours < 24 ? `${absHours}h` : `${Math.round(absHours / 24)}d`;
+    return `Overdue by ${overdueStr} (${dateStr})`;
+  }
+  if (absHours < 24) {
+    return `Due in ${Math.max(1, absHours)}h (${timeStr})`;
+  }
+  return `Due ${dateStr} at ${timeStr}`;
+}
+
+async function saveCheckedIds() {
+  await chrome.storage.local.set({ checkedIds: Array.from(checkedIds) });
+}
+
+function createTaskRowEl(item) {
+  const isDone = checkedIds.has(item.id);
+  const row = document.createElement("div");
+  row.className = `task-row ${isDone ? "is-done" : ""}`;
+
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.className = "task-check";
+  checkbox.checked = isDone;
+  checkbox.addEventListener("change", async () => {
+    if (checkbox.checked) {
+      checkedIds.add(item.id);
+      if (typeof window.launchConfetti === "function") {
+        const rect = checkbox.getBoundingClientRect();
+        window.launchConfetti(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      }
+    } else {
+      checkedIds.delete(item.id);
+    }
+    await saveCheckedIds();
+    renderAll();
+  });
+
+  const content = document.createElement("div");
+  content.className = "task-content";
+
+  const badgeLabel = item.category === "classwork" ? "Classwork" : item.category === "quiz" ? "Test" : "HW";
+  const badges = document.createElement("div");
+  badges.className = "task-badges";
+  badges.innerHTML = `<span class="badge badge-${item.category}">${badgeLabel}</span><span class="course-label"></span>`;
+  badges.querySelector(".course-label").textContent = item.courseName;
+
+  const link = document.createElement("a");
+  link.className = "task-link";
+  link.href = item.url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = item.title;
+
+  const bucket = getDueBucket(item.dueAt);
+  const dueClass = bucket === "overdue" ? "due-overdue" : bucket === "today" ? "due-soon" : "";
+
+  const meta = document.createElement("div");
+  meta.className = "task-meta";
+  const dueSpan = document.createElement("span");
+  dueSpan.className = dueClass;
+  dueSpan.textContent = formatDueText(item);
+  meta.appendChild(dueSpan);
+
+  if (item.points !== null && item.points !== undefined) {
+    const pts = document.createElement("span");
+    pts.textContent = `${item.points} pts`;
+    meta.appendChild(pts);
+  }
+
+  content.appendChild(badges);
+  content.appendChild(link);
+  content.appendChild(meta);
+  row.appendChild(checkbox);
+  row.appendChild(content);
+  return row;
+}
+
+function renderCourseStrip() {
+  const pending = allItems.filter((i) => !checkedIds.has(i.id));
+  const counts = new Map();
+  for (const item of pending) {
+    counts.set(item.courseName, (counts.get(item.courseName) || 0) + 1);
+  }
+
+  if (counts.size === 0) {
+    courseStrip.classList.add("hidden");
+    return;
+  }
+
+  courseStrip.classList.remove("hidden");
+  courseStrip.innerHTML = "";
+
+  const allBtn = document.createElement("button");
+  allBtn.className = `course-chip ${activeCourse === "all" ? "active" : ""}`;
+  allBtn.innerHTML = `<span>All Courses</span><span class="course-chip-count">${pending.length}</span>`;
+  allBtn.addEventListener("click", () => {
+    activeCourse = "all";
+    renderAll();
+  });
+  courseStrip.appendChild(allBtn);
+
+  for (const [course, count] of counts.entries()) {
+    const btn = document.createElement("button");
+    btn.className = `course-chip ${activeCourse === course ? "active" : ""}`;
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = course;
+    const countSpan = document.createElement("span");
+    countSpan.className = "course-chip-count";
+    countSpan.textContent = count;
+    btn.appendChild(nameSpan);
+    btn.appendChild(countSpan);
+    btn.addEventListener("click", () => {
+      activeCourse = course;
+      renderAll();
+    });
+    courseStrip.appendChild(btn);
+  }
+}
+
+function renderStatsAndSidebar() {
+  const totalCount = allItems.length;
+  const doneCount = allItems.filter((i) => checkedIds.has(i.id)).length;
+  const pending = allItems.filter((i) => !checkedIds.has(i.id));
+
+  const overdueItems = pending.filter((i) => getDueBucket(i.dueAt) === "overdue");
+  const todayItems = pending.filter((i) => getDueBucket(i.dueAt) === "today");
+  const urgentItems = [...overdueItems, ...todayItems];
+
+  const hwCount = pending.filter((i) => i.category === "hw").length;
+  const cwCount = pending.filter((i) => i.category === "classwork").length;
+  const quizCount = pending.filter((i) => i.category === "quiz").length;
+
+  kpiTotal.textContent = pending.length;
+  kpiDoneText.textContent = `${doneCount} checked off`;
+  kpiUrgent.textContent = urgentItems.length;
+  kpiOverdueText.textContent = `${overdueItems.length} overdue`;
+  kpiHW.textContent = hwCount;
+  kpiCW.textContent = cwCount;
+
+  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+  progressPct.textContent = `${pct}%`;
+  progressFill.style.width = `${pct}%`;
+
+  const pendingTotal = Math.max(1, pending.length);
+  barHWCount.textContent = hwCount;
+  barHW.style.width = `${Math.round((hwCount / pendingTotal) * 100)}%`;
+  barCWCount.textContent = cwCount;
+  barCW.style.width = `${Math.round((cwCount / pendingTotal) * 100)}%`;
+  barQuizCount.textContent = quizCount;
+  barQuiz.style.width = `${Math.round((quizCount / pendingTotal) * 100)}%`;
+
+  focusCount.textContent = urgentItems.length;
+  focusList.innerHTML = "";
+  if (urgentItems.length === 0) {
+    focusList.innerHTML = `<p class="sidebar-desc">Nothing overdue or due today.</p>`;
+  } else {
+    for (const item of urgentItems.slice(0, 5)) {
+      const a = document.createElement("a");
+      a.className = "focus-item";
+      a.href = item.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.innerHTML = `<div class="focus-item-title"></div><div class="focus-item-sub"></div>`;
+      a.querySelector(".focus-item-title").textContent = item.title;
+      a.querySelector(".focus-item-sub").textContent = `${item.courseName} • ${formatDueText(item)}`;
+      focusList.appendChild(a);
+    }
+  }
+}
+
+function renderTasks() {
+  const filtered = allItems.filter((item) => {
+    if (!showChecked && checkedIds.has(item.id)) return false;
+    if (activeFilter !== "all" && item.category !== activeFilter) return false;
+    if (activeCourse !== "all" && item.courseName !== activeCourse) return false;
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      if (!`${item.title} ${item.courseName}`.toLowerCase().includes(q)) return false;
+    }
+    return true;
+  });
+
+  taskContainer.innerHTML = "";
+
+  if (allItems.length === 0) {
+    taskContainer.innerHTML = `
+      <div class="empty-box">
+        <h3>No Canvas tasks loaded yet</h3>
+        <p>Keep your Canvas tab open in Chrome and click <strong>Scan Canvas</strong> above.</p>
+      </div>`;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    taskContainer.innerHTML = `
+      <div class="empty-box">
+        <h3>No matching tasks</h3>
+        <p>Try clearing your search or switching tabs.</p>
+      </div>`;
+    return;
+  }
+
+  const groups = [
+    { key: "overdue", label: "Overdue" },
+    { key: "today", label: "Due Today" },
+    { key: "week", label: "This Week" },
+    { key: "later", label: "Upcoming" },
+    { key: "no_date", label: "No Due Date" }
+  ];
+
+  for (const group of groups) {
+    const groupItems = filtered.filter((i) => getDueBucket(i.dueAt) === group.key);
+    if (groupItems.length === 0) continue;
+
+    const header = document.createElement("div");
+    header.className = `group-title ${group.key === "overdue" ? "overdue" : ""}`;
+    header.innerHTML = `<span>${group.label}</span><span>${groupItems.length}</span>`;
+    taskContainer.appendChild(header);
+
+    for (const item of groupItems) {
+      taskContainer.appendChild(createTaskRowEl(item));
+    }
+  }
+}
+
+function renderCalendar() {
+  if (!calGrid) return;
+  const year = calDate.getFullYear();
+  const month = calDate.getMonth();
+  const todayKey = toDateKey(new Date());
+
+  const byDate = new Map();
+  for (const item of allItems) {
+    if (!item.dueAt) continue;
+    const key = toDateKey(new Date(item.dueAt));
+    if (!byDate.has(key)) byDate.set(key, []);
+    byDate.get(key).push(item);
+  }
+
+  calGrid.classList.toggle("is-week", calMode === "week");
+  calGrid.classList.toggle("is-day", calMode === "day");
+  calWeekdays.classList.toggle("hidden", calMode === "day");
+  calDayPanel.classList.toggle("hidden", calMode !== "month");
+  calendarLayout.classList.toggle("is-full", calMode !== "month");
+
+  calGrid.innerHTML = "";
+
+  if (calMode === "day") {
+    const dayKey = toDateKey(calDate);
+    selectedDayKey = dayKey;
+    calMonthLabel.textContent = calDate.toLocaleDateString(undefined, {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric"
+    });
+    const dayItems = byDate.get(dayKey) || [];
+    if (dayItems.length === 0) {
+      calGrid.innerHTML = `<div class="empty-box"><h3>Nothing due on this day</h3><p>Use Prev / Next or switch to Week or Month view.</p></div>`;
+    } else {
+      for (const item of dayItems) {
+        calGrid.appendChild(createTaskRowEl(item));
+      }
+    }
+    return;
+  }
+
+  if (calMode === "week") {
+    const startOfWeek = new Date(calDate.getFullYear(), calDate.getMonth(), calDate.getDate() - calDate.getDay());
+    const endOfWeek = new Date(startOfWeek.getFullYear(), startOfWeek.getMonth(), startOfWeek.getDate() + 6);
+    const startStr = startOfWeek.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const endStr = endOfWeek.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    calMonthLabel.textContent = `${startStr} – ${endStr}`;
+
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(startOfWeek.getFullYear(), startOfWeek.getMonth(), startOfWeek.getDate() + i);
+      const key = toDateKey(d);
+      const dayItems = byDate.get(key) || [];
+
+      const cell = document.createElement("div");
+      cell.className = "cal-cell";
+      if (key === todayKey) cell.classList.add("is-today");
+
+      const numRow = document.createElement("div");
+      numRow.className = "cal-day-num";
+      numRow.innerHTML = `<span>${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>${key === todayKey ? '<span class="cal-today-dot"></span>' : ""}`;
+      cell.appendChild(numRow);
+
+      for (const item of dayItems) {
+        const a = document.createElement("a");
+        const isDone = checkedIds.has(item.id);
+        a.className = `cal-week-card cal-pill-${item.category} ${isDone ? "is-done" : ""}`;
+        a.href = item.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.innerHTML = `<div></div><div class="cal-week-card-sub"></div>`;
+        a.firstElementChild.textContent = item.title;
+        a.lastElementChild.textContent = item.courseName;
+        cell.appendChild(a);
+      }
+      calGrid.appendChild(cell);
+    }
+    return;
+  }
+
+  // Month view
+  calMonthLabel.textContent = calDate.toLocaleDateString(undefined, {
+    month: "long",
+    year: "numeric"
+  });
+  const firstDay = new Date(year, month, 1);
+  const startOffset = firstDay.getDay();
+  const gridStart = new Date(year, month, 1 - startOffset);
+
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+    const key = toDateKey(d);
+    const dayItems = byDate.get(key) || [];
+
+    const cell = document.createElement("div");
+    cell.className = "cal-cell";
+    if (d.getMonth() !== month) cell.classList.add("is-outside");
+    if (key === todayKey) cell.classList.add("is-today");
+    if (key === selectedDayKey) cell.classList.add("is-selected");
+
+    const numRow = document.createElement("div");
+    numRow.className = "cal-day-num";
+    numRow.innerHTML = `<span>${d.getDate()}</span>${key === todayKey ? '<span class="cal-today-dot"></span>' : ""}`;
+    cell.appendChild(numRow);
+
+    for (const item of dayItems.slice(0, 2)) {
+      const pill = document.createElement("div");
+      const isDone = checkedIds.has(item.id);
+      pill.className = `cal-pill cal-pill-${item.category} ${isDone ? "is-done" : ""}`;
+      pill.textContent = item.title;
+      pill.title = `${item.courseName}: ${item.title}`;
+      cell.appendChild(pill);
+    }
+
+    if (dayItems.length > 2) {
+      const more = document.createElement("div");
+      more.className = "cal-more";
+      more.textContent = `+${dayItems.length - 2} more`;
+      cell.appendChild(more);
+    }
+
+    cell.addEventListener("click", () => {
+      selectedDayKey = key;
+      renderCalendar();
+    });
+    calGrid.appendChild(cell);
+  }
+
+  renderSelectedDay(byDate.get(selectedDayKey) || []);
+}
+
+function renderSelectedDay(items) {
+  if (!calDayList) return;
+  const [y, m, d] = selectedDayKey.split("-").map(Number);
+  const dateObj = new Date(y, m - 1, d);
+  calSelectedTitle.textContent = dateObj.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric"
+  });
+  calSelectedCount.textContent = items.length;
+  calSelectedSub.textContent = items.length === 1 ? "1 assignment due" : `${items.length} assignments due`;
+  calDayList.innerHTML = "";
+
+  if (items.length === 0) {
+    calDayList.innerHTML = `<div class="empty-box" style="padding: 24px 10px;"><p>Nothing due on this day.</p></div>`;
+    return;
+  }
+
+  for (const item of items) {
+    calDayList.appendChild(createTaskRowEl(item));
+  }
+}
+
+function renderGrades() {
+  gradesGrid.innerHTML = "";
+  const gradedCourses = (allGrades?.courses || []).filter((c) => {
+    const g = String(c.grade || "").trim();
+    return g && g !== "--" && g.toLowerCase() !== "n/a" && g.toLowerCase() !== "no grade yet" && g.includes("%");
+  });
+
+  if (!allGrades || gradedCourses.length === 0) {
+    gradesGrid.innerHTML = `
+      <div class="empty-box" style="grid-column: 1 / -1;">
+        <h3>No Blackbaud grades scanned yet</h3>
+        <p>Open your <strong>My Pinecrest / Blackbaud</strong> tab (e.g. Progress page) and click <strong>Scan Blackbaud Grades</strong> above.</p>
+      </div>`;
+    return;
+  }
+
+  gradesMeta.textContent = `Synced from ${allGrades.site} (${formatTimeAgo(allGrades.scannedAt)}) • ${gradedCourses.length} graded classes`;
+
+  for (const c of gradedCourses) {
+    const card = document.createElement("div");
+    card.className = "grade-card";
+    card.style.cursor = "pointer";
+
+    const num = parseFloat(String(c.grade).replace("%", ""));
+    let gradeClass = "grade-neutral";
+    if (!Number.isNaN(num)) {
+      if (num >= 90) gradeClass = "grade-a";
+      else if (num >= 80) gradeClass = "grade-b";
+      else if (num >= 70) gradeClass = "grade-c";
+      else gradeClass = "grade-low";
+    }
+
+    card.innerHTML = `
+      <div class="grade-card-top">
+        <span class="grade-course"></span>
+        <span class="grade-pill ${gradeClass}"></span>
+      </div>
+      <div class="grade-teacher"></div>
+    `;
+    card.querySelector(".grade-course").textContent = c.course;
+    card.querySelector(".grade-pill").textContent = c.grade || c.letter || "N/A";
+    card.querySelector(".grade-teacher").textContent = `${c.teacher || "My Pinecrest"} • Click for graded assignments`;
+    card.addEventListener("click", () => openGradeDetailModal(c, gradeClass));
+    gradesGrid.appendChild(card);
+  }
+}
+
+async function openGradeDetailModal(courseObj, gradeClass) {
+  const modal = document.getElementById("gradeDetailModal");
+  const titleEl = document.getElementById("gdCourseTitle");
+  const subEl = document.getElementById("gdCourseSub");
+  const pillEl = document.getElementById("gdOverallPill");
+  const bodyEl = document.getElementById("gdBody");
+  const closeBtn = document.getElementById("closeGradeModal");
+
+  titleEl.textContent = courseObj.course;
+  subEl.textContent = courseObj.teacher || "My Pinecrest";
+  pillEl.className = `grade-pill ${gradeClass}`;
+  pillEl.textContent = courseObj.grade || "--";
+  modal.classList.remove("hidden");
+
+  const closeModal = () => modal.classList.add("hidden");
+  closeBtn.onclick = closeModal;
+  modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+
+  function renderCategories(categories, debugInfo) {
+    bodyEl.innerHTML = "";
+    let totalAssigns = 0;
+    for (const cat of categories) {
+      totalAssigns += (cat.assignments || []).length;
+      const catEl = document.createElement("div");
+      catEl.className = "gd-category";
+
+      const ptsText =
+        cat.earned !== null && cat.possible !== null
+          ? `${cat.earned} / ${cat.possible} pts`
+          : "";
+
+      const header = document.createElement("div");
+      header.className = "gd-cat-header";
+      header.innerHTML = `<span class="gd-cat-name"></span><span class="gd-cat-meta"></span>`;
+      header.querySelector(".gd-cat-name").textContent = `${cat.name} ${cat.pct ? `(${cat.pct})` : ""}`;
+      header.querySelector(".gd-cat-meta").textContent = `${cat.assignments.length} graded${ptsText ? ` • ${ptsText}` : ""}`;
+      catEl.appendChild(header);
+
+      if (cat.assignments.length === 0) {
+        const emptyP = document.createElement("p");
+        emptyP.className = "sidebar-desc";
+        emptyP.style.marginBottom = "0";
+        emptyP.textContent = "Category summary loaded (no individual assignment rows returned).";
+        catEl.appendChild(emptyP);
+      } else {
+        const list = document.createElement("div");
+        list.className = "gd-assign-list";
+        for (const a of cat.assignments) {
+          const row = document.createElement("div");
+          row.className = "gd-assign-row";
+          const scoreStr =
+            a.earned !== null && a.possible !== null
+              ? `${a.earned}/${a.possible}${a.pct ? ` (${a.pct})` : ""}`
+              : a.pct || "--";
+
+          row.innerHTML = `<div><div class="gd-assign-title"></div><div class="gd-assign-date"></div></div><div class="gd-assign-score"></div>`;
+          row.querySelector(".gd-assign-title").textContent = a.title;
+          row.querySelector(".gd-assign-date").textContent = a.date || "";
+          row.querySelector(".gd-assign-score").textContent = scoreStr;
+          list.appendChild(row);
+        }
+        catEl.appendChild(list);
+      }
+
+      bodyEl.appendChild(catEl);
+    }
+    if (totalAssigns === 0 && debugInfo) {
+      const dbg = document.createElement("div");
+      dbg.className = "sidebar-desc";
+      dbg.style.marginTop = "10px";
+      dbg.style.fontSize = "11px";
+      dbg.style.opacity = "0.75";
+      dbg.textContent = `Debug: ${debugInfo}`;
+      bodyEl.appendChild(dbg);
+    }
+  }
+
+  if (Array.isArray(courseObj.categories) && courseObj.categories.length > 0) {
+    renderCategories(courseObj.categories, courseObj.debugInfo);
+    return;
+  }
+
+  bodyEl.innerHTML = `<div class="empty-box" style="padding: 24px;"><p>Loading graded assignments by category from Blackbaud...</p></div>`;
+
+  try {
+    const customHost = customBlackbaudHost.value.trim();
+    const allTabs = await chrome.tabs.query({});
+    const bbTabs = allTabs.filter((t) => {
+      const u = (t.url || "").toLowerCase();
+      if (u.includes("instructure.com")) return false;
+      if (customHost && u.includes(customHost.toLowerCase())) return true;
+      return u.includes("myschoolapp.com") || u.includes("blackbaud");
+    });
+
+    const targetTab =
+      bbTabs.find((t) => (t.url || "").toLowerCase().includes("progress")) ||
+      bbTabs[0];
+
+    if (!targetTab || !targetTab.id) {
+      throw new Error("Open your My Pinecrest Progress tab in Chrome to load individual graded assignments.");
+    }
+
+    const [homeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    await chrome.tabs.update(targetTab.id, { active: true });
+
+    await chrome.scripting.executeScript({
+      target: { tabId: targetTab.id },
+      files: ["blackbaudDetailScanner.js"]
+    });
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: targetTab.id },
+      func: (name) => window.__scanBlackbaudCourseDetail(name),
+      args: [courseObj.course]
+    });
+
+    if (homeTab?.id) {
+      await chrome.tabs.update(homeTab.id, { active: true });
+    }
+
+    const res = results?.[0]?.result;
+    if (!res || !res.ok) {
+      throw new Error(res?.error || "Could not load grade details for this course.");
+    }
+
+    renderCategories(res.categories, res.debugInfo);
+  } catch (err) {
+    bodyEl.innerHTML = `<div class="status-banner">${err.message || "Failed to load details."}</div>`;
+  }
+}
+
+function renderAll() {
+  renderCourseStrip();
+  renderStatsAndSidebar();
+  renderTasks();
+  renderCalendar();
+  renderGrades();
+}
+
+async function scanOpenCanvasTab() {
+  rescanBtn.disabled = true;
+  rescanText.textContent = "Scanning...";
+  statusBanner.classList.add("hidden");
+
+  try {
+    const tabs = await chrome.tabs.query({ url: "*://*.instructure.com/*" });
+    const targetTab = tabs.find((t) => t.active) || tabs[0];
+
+    if (!targetTab || !targetTab.id) {
+      throw new Error("No open Canvas tab found. Open your Canvas Dashboard in a tab, then click Scan Canvas.");
+    }
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: targetTab.id },
+      files: ["scanner.js"]
+    });
+
+    const res = results?.[0]?.result;
+    if (!res || !res.ok) {
+      throw new Error(res?.error || "Could not scan Canvas. Make sure you are logged in.");
+    }
+
+    allItems = res.items;
+    await chrome.storage.local.set({ lastScan: res });
+    updateHeaderFromScan(res);
+    renderAll();
+  } catch (err) {
+    statusBanner.textContent = err.message || "Scan failed.";
+    statusBanner.classList.remove("hidden");
+  } finally {
+    rescanBtn.disabled = false;
+    rescanText.textContent = "Scan Canvas";
+  }
+}
+
+async function scanOpenBlackbaudTab() {
+  scanGradesBtn.disabled = true;
+  scanGradesText.textContent = "Scanning...";
+  gradesBanner.classList.add("hidden");
+
+  try {
+    const customHost = customBlackbaudHost.value.trim();
+    if (customHost) {
+      await chrome.storage.local.set({ customBlackbaudHost: customHost });
+    }
+
+    const allTabs = await chrome.tabs.query({});
+    const bbTabs = allTabs.filter((t) => {
+      const u = (t.url || "").toLowerCase();
+      if (u.includes("instructure.com")) return false;
+      if (customHost && u.includes(customHost.toLowerCase())) return true;
+      return u.includes("myschoolapp.com") || u.includes("blackbaud");
+    });
+
+    const targetTab =
+      bbTabs.find((t) => (t.url || "").toLowerCase().includes("progress")) ||
+      bbTabs[0];
+
+    if (!targetTab || !targetTab.id) {
+      throw new Error("No open My Pinecrest / Blackbaud tab found. Open it in a tab first (or enter its domain in the Grades tab).");
+    }
+
+    const [homeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    await chrome.tabs.update(targetTab.id, { active: true });
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: targetTab.id },
+      files: ["blackbaudScanner.js"]
+    });
+
+    if (homeTab?.id) {
+      await chrome.tabs.update(homeTab.id, { active: true });
+    }
+
+    const res = results?.[0]?.result;
+    if (!res || !res.ok) {
+      throw new Error(res?.error || "Could not read grades from that Blackbaud tab.");
+    }
+
+    allGrades = res;
+    await chrome.storage.local.set({ lastGrades: res });
+    renderGrades();
+    switchView("grades");
+    showToast(`Synced ${res.courses.length} classes!`);
+  } catch (err) {
+    gradesBanner.textContent = err.message || "Could not scan Blackbaud grades.";
+    gradesBanner.classList.remove("hidden");
+    switchView("grades");
+  } finally {
+    scanGradesBtn.disabled = false;
+    scanGradesText.textContent = "Scan Blackbaud Grades";
+  }
+}
+
+function switchView(viewName) {
+  document.querySelectorAll(".view-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === viewName);
+  });
+  tasksView.classList.toggle("hidden", viewName !== "tasks");
+  calendarView.classList.toggle("hidden", viewName !== "calendar");
+  gradesView.classList.toggle("hidden", viewName !== "grades");
+}
+
+function updateHeaderFromScan(scan) {
+  const dateStr = new Date().toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "short",
+    day: "numeric"
+  });
+  subtitleEl.textContent = `${dateStr} • Synced from ${scan.site} (${formatTimeAgo(scan.scannedAt)})`;
+  if (scan.origin) {
+    openCanvasLink.href = scan.origin;
+    openCanvasLink.classList.remove("hidden");
+  }
+}
+
+async function init() {
+  setGreeting();
+  const data = await chrome.storage.local.get(["lastScan", "checkedIds", "lastGrades", "customBlackbaudHost"]);
+  if (Array.isArray(data.checkedIds)) {
+    checkedIds = new Set(data.checkedIds);
+  }
+  if (data.customBlackbaudHost) {
+    customBlackbaudHost.value = data.customBlackbaudHost;
+  }
+  if (data.lastGrades) {
+    allGrades = data.lastGrades;
+  }
+  if (data.lastScan && Array.isArray(data.lastScan.items)) {
+    allItems = data.lastScan.items;
+    updateHeaderFromScan(data.lastScan);
+    renderAll();
+  } else {
+    renderAll();
+    scanOpenCanvasTab();
+  }
+}
+
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.remove("hidden");
+  setTimeout(() => toast.classList.add("hidden"), 2000);
+}
+
+rescanBtn.addEventListener("click", scanOpenCanvasTab);
+scanGradesBtn.addEventListener("click", scanOpenBlackbaudTab);
+
+document.querySelectorAll(".cal-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".cal-mode-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    calMode = btn.dataset.calMode;
+    renderCalendar();
+  });
+});
+
+calPrevBtn?.addEventListener("click", () => {
+  if (calMode === "day") {
+    calDate = new Date(calDate.getFullYear(), calDate.getMonth(), calDate.getDate() - 1);
+  } else if (calMode === "week") {
+    calDate = new Date(calDate.getFullYear(), calDate.getMonth(), calDate.getDate() - 7);
+  } else {
+    calDate = new Date(calDate.getFullYear(), calDate.getMonth() - 1, 1);
+  }
+  renderCalendar();
+});
+
+calNextBtn?.addEventListener("click", () => {
+  if (calMode === "day") {
+    calDate = new Date(calDate.getFullYear(), calDate.getMonth(), calDate.getDate() + 1);
+  } else if (calMode === "week") {
+    calDate = new Date(calDate.getFullYear(), calDate.getMonth(), calDate.getDate() + 7);
+  } else {
+    calDate = new Date(calDate.getFullYear(), calDate.getMonth() + 1, 1);
+  }
+  renderCalendar();
+});
+
+calTodayBtn?.addEventListener("click", () => {
+  calDate = new Date();
+  selectedDayKey = toDateKey(calDate);
+  renderCalendar();
+});
+
+document.querySelectorAll(".view-tab").forEach((btn) => {
+  btn.addEventListener("click", () => switchView(btn.dataset.view));
+});
+
+document.querySelectorAll(".pill").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".pill").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeFilter = btn.dataset.filter;
+    renderTasks();
+  });
+});
+
+searchInput.addEventListener("input", (e) => {
+  searchQuery = e.target.value.trim();
+  renderTasks();
+});
+
+showDoneToggle.addEventListener("change", (e) => {
+  showChecked = e.target.checked;
+  renderTasks();
+});
+
+copyAllBtn.addEventListener("click", async () => {
+  const pending = allItems.filter((item) => !checkedIds.has(item.id));
+  if (pending.length === 0) {
+    showToast("No pending tasks to copy");
+    return;
+  }
+  const lines = pending.map((item) => {
+    const tag = item.category === "classwork" ? "CW" : item.category === "quiz" ? "Test" : "HW";
+    return `- [${tag}] ${item.title} (${item.courseName}) — ${formatDueText(item)}`;
+  });
+  await navigator.clipboard.writeText(lines.join("\n"));
+  showToast("Copied to clipboard!");
+});
+
+init();
