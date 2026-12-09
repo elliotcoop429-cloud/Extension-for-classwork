@@ -1050,7 +1050,179 @@ body.has-custom-bg .subtitle {
   white-space: nowrap;
 }
 
+.filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.custom-task-form {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr auto auto auto;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+}
+
+.custom-task-form input,
+.custom-task-form select {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.btn-xs {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.timer-presets {
+  display: flex;
+  gap: 4px;
+}
+
+.timer-preset.active {
+  background: rgba(15, 23, 42, 0.88);
+  color: #fff;
+}
+
+.timer-display {
+  font-size: 36px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  text-align: center;
+  margin: 10px 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.timer-controls {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.quick-notes-area {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.65);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.quick-notes-area:focus {
+  outline: none;
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.schedule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--glass-bg-strong);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: var(--glass-highlight);
+}
+
+.schedule-row.is-now {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary), var(--glass-highlight);
+}
+
+.schedule-time {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--primary);
+  min-width: 140px;
+}
+
+.schedule-course {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.schedule-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.grade-delta {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-left: 6px;
+}
+
+.grade-delta.up { background: #ecfdf5; color: #047857; }
+.grade-delta.down { background: #fef2f2; color: #dc2626; }
+
+.whatif-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+
+.whatif-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.whatif-row select,
+.whatif-row input {
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+}
+
+.whatif-row input[type="number"] {
+  width: 82px;
+}
+
+.task-del-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+
+.task-del-btn:hover {
+  background: var(--overdue-bg);
+  color: var(--overdue-text);
+}
+
 @media (max-width: 900px) {
   .kpi-grid { grid-template-columns: repeat(2, 1fr); }
   .main-grid, .calendar-layout { grid-template-columns: 1fr; }
+  .custom-task-form { grid-template-columns: 1fr; }
 }

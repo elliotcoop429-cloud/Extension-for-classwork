@@ -51,6 +51,55 @@
   await sleep(150);
   cleanupBackdrops();
 
+  // 0. Ensure we are on #studentmyday/progress and click "Show" on Grades if hidden
+  if (!window.location.hash.toLowerCase().includes("progress")) {
+    const progressTab = Array.from(document.querySelectorAll("a, button, li")).find((el) => {
+      const t = clean(el.textContent).toLowerCase();
+      return t === "progress" && (el.getAttribute("href") || "").includes("progress");
+    });
+    if (progressTab) {
+      progressTab.click();
+    } else {
+      window.location.hash = "#studentmyday/progress";
+    }
+    for (let i = 0; i < 20; i++) {
+      await sleep(180);
+      const bodyTxt = clean(document.body.textContent).toLowerCase();
+      if (bodyTxt.includes("courses") && (bodyTxt.includes("grades:") || bodyTxt.includes("see grade details") || bodyTxt.includes("read course description"))) {
+        break;
+      }
+    }
+  }
+
+  // Click "Show" button in Grades: Show | Hide if course grades aren't visible yet
+  function getCourseAnchors() {
+    return Array.from(document.querySelectorAll("a, button")).filter((el) => {
+      const t = clean(el.textContent).toLowerCase();
+      return t === "see grade details" || t === "see course details" || t === "read course description";
+    });
+  }
+
+  const hasVisiblePercent = Array.from(document.querySelectorAll("*")).some((el) => {
+    const t = clean(el.textContent);
+    return /^\d{1,3}(?:\.\d{1,2})?\s*%$/.test(t) && el.closest("#courses, .courses, [id*='course'], [class*='course'], table, .row");
+  });
+
+  if (!hasVisiblePercent || getCourseAnchors().length === 0) {
+    const showBtn = Array.from(document.querySelectorAll("button, a, label, span")).find((el) => {
+      const t = clean(el.textContent).toLowerCase();
+      if (t !== "show") return false;
+      const parentTxt = clean(el.parentElement?.parentElement?.textContent || el.parentElement?.textContent || "").toLowerCase();
+      return parentTxt.includes("grade") || parentTxt.includes("hide") || parentTxt.includes("course");
+    });
+    if (showBtn) {
+      showBtn.click();
+      for (let i = 0; i < 20; i++) {
+        await sleep(150);
+        if (getCourseAnchors().length > 0) break;
+      }
+    }
+  }
+
   const gradesMap = new Map();
 
   function addCourse(course, teacher, grade, url, detailBtn, categories) {
@@ -71,10 +120,7 @@
   }
 
   // 1. Find all graded course rows on #studentmyday/progress
-  const anchors = Array.from(document.querySelectorAll("a, button")).filter((el) => {
-    const t = clean(el.textContent).toLowerCase();
-    return t === "see grade details" || t === "see course details" || t === "read course description";
-  });
+  const anchors = getCourseAnchors();
 
   const seenRows = new Set();
   for (const anchor of anchors) {
@@ -321,11 +367,13 @@
       }
 
       const pctMatch = rowTxt.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+      const weightMatch = rowTxt.match(/Weight\s*([\d.]+)\s*%/i);
       const ptsMatch = rowTxt.match(/Points earned\s*([\d.]+).*?Points possible\s*([\d.]+)/i);
 
       catSummaries.push({
         name: catName,
         pct: pctMatch ? `${pctMatch[1]}%` : "",
+        weight: weightMatch ? parseFloat(weightMatch[1]) : null,
         earned: ptsMatch ? parseFloat(ptsMatch[1]) : null,
         possible: ptsMatch ? parseFloat(ptsMatch[2]) : null,
         assignments: []

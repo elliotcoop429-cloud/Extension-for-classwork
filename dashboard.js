@@ -9,7 +9,28 @@ const copyAllBtn = document.getElementById("copyAllBtn");
 
 const tasksView = document.getElementById("tasksView");
 const calendarView = document.getElementById("calendarView");
+const scheduleView = document.getElementById("scheduleView");
 const gradesView = document.getElementById("gradesView");
+
+const scanScheduleBtn = document.getElementById("scanScheduleBtn");
+const scanScheduleText = document.getElementById("scanScheduleText");
+const scheduleMeta = document.getElementById("scheduleMeta");
+const scheduleBanner = document.getElementById("scheduleBanner");
+const scheduleList = document.getElementById("scheduleList");
+
+const toggleCustomTaskBtn = document.getElementById("toggleCustomTaskBtn");
+const customTaskForm = document.getElementById("customTaskForm");
+const ctTitle = document.getElementById("ctTitle");
+const ctCourse = document.getElementById("ctCourse");
+const ctCategory = document.getElementById("ctCategory");
+const ctDue = document.getElementById("ctDue");
+const saveCustomTaskBtn = document.getElementById("saveCustomTaskBtn");
+
+const timerDisplay = document.getElementById("timerDisplay");
+const timerStartBtn = document.getElementById("timerStartBtn");
+const timerResetBtn = document.getElementById("timerResetBtn");
+const quickNotesInput = document.getElementById("quickNotesInput");
+const notesSavedStatus = document.getElementById("notesSavedStatus");
 
 const calendarLayout = document.getElementById("calendarLayout");
 const calDayPanel = document.getElementById("calDayPanel");
@@ -55,9 +76,17 @@ const customBlackbaudHost = document.getElementById("customBlackbaudHost");
 
 const toast = document.getElementById("toast");
 
+let canvasItems = [];
+let customTasks = [];
 let allItems = [];
 let allGrades = null;
+let previousGrades = {};
+let allSchedule = null;
 let checkedIds = new Set();
+
+function syncAllItems() {
+  allItems = [...canvasItems, ...customTasks];
+}
 let activeFilter = "all";
 let activeCourse = "all";
 let searchQuery = "";
@@ -166,11 +195,13 @@ function createTaskRowEl(item) {
   badges.innerHTML = `<span class="badge badge-${item.category}">${badgeLabel}</span><span class="course-label"></span>`;
   badges.querySelector(".course-label").textContent = item.courseName;
 
-  const link = document.createElement("a");
+  const link = document.createElement(item.url ? "a" : "span");
   link.className = "task-link";
-  link.href = item.url;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
+  if (item.url) {
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
   link.textContent = item.title;
 
   const bucket = getDueBucket(item.dueAt);
@@ -194,6 +225,21 @@ function createTaskRowEl(item) {
   content.appendChild(meta);
   row.appendChild(checkbox);
   row.appendChild(content);
+
+  if (item.isCustom) {
+    const delBtn = document.createElement("button");
+    delBtn.className = "task-del-btn";
+    delBtn.title = "Delete custom task";
+    delBtn.textContent = "✕";
+    delBtn.addEventListener("click", async () => {
+      customTasks = customTasks.filter((t) => t.id !== item.id);
+      checkedIds.delete(item.id);
+      await chrome.storage.local.set({ customTasks, checkedIds: Array.from(checkedIds) });
+      syncAllItems();
+      renderAll();
+    });
+    row.appendChild(delBtn);
+  }
   return row;
 }
 
@@ -531,16 +577,28 @@ function renderGrades() {
       else gradeClass = "grade-low";
     }
 
+    const prevNum = previousGrades?.[c.course];
+    let deltaHtml = "";
+    if (typeof prevNum === "number" && !Number.isNaN(num)) {
+      const diff = +(num - prevNum).toFixed(1);
+      if (diff > 0) deltaHtml = `<span class="grade-delta up">+${diff}%</span>`;
+      else if (diff < 0) deltaHtml = `<span class="grade-delta down">${diff}%</span>`;
+    }
+    const missingCount = (c.categories || []).reduce(
+      (acc, cat) => acc + (cat.assignments || []).filter((a) => /missing|late|incomplete/i.test(`${a.title} ${a.status || ""}`)).length,
+      0
+    );
+
     card.innerHTML = `
       <div class="grade-card-top">
         <span class="grade-course"></span>
-        <span class="grade-pill ${gradeClass}"></span>
+        <span style="display:flex;align-items:center;"><span class="grade-pill ${gradeClass}"></span>${deltaHtml}</span>
       </div>
       <div class="grade-teacher"></div>
     `;
     card.querySelector(".grade-course").textContent = c.course;
     card.querySelector(".grade-pill").textContent = c.grade || c.letter || "N/A";
-    card.querySelector(".grade-teacher").textContent = `${c.teacher || "My Pinecrest"} • Click for graded assignments`;
+    card.querySelector(".grade-teacher").textContent = `${c.teacher || "My Pinecrest"}${missingCount > 0 ? ` • ${missingCount} missing/late` : " • Click for graded assignments"}`;
     card.addEventListener("click", () => openGradeDetailModal(c, gradeClass));
     gradesGrid.appendChild(card);
   }
@@ -564,7 +622,78 @@ async function openGradeDetailModal(courseObj, gradeClass) {
   closeBtn.onclick = closeModal;
   modal.onclick = (e) => { if (e.target === modal) closeModal(); };
 
-  function renderCategories(categories, debugInfo) {
+  const whatIfBox = document.getElementById("whatIfBox");
+  let whatIfAdditions = [];
+
+  function renderWhatIf(categories) {
+    if (!whatIfBox) return;
+    const validCats = (categories || []).filter((c) => c.possible > 0 || (c.assignments && c.assignments.length > 0));
+    if (validCats.length === 0) {
+      whatIfBox.classList.add("hidden");
+      return;
+    }
+    whatIfBox.classList.remove("hidden");
+    const optionsHtml = validCats.map((c, idx) => `<option value="${idx}">${c.name}</option>`).join("");
+    whatIfBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:13px;">What-If Grade Calculator</strong>
+        <span id="whatIfResult" style="font-size:13px;font-weight:700;color:var(--primary);"></span>
+      </div>
+      <div class="whatif-row">
+        <select id="wiCatSelect">${optionsHtml}</select>
+        <input type="number" id="wiEarned" placeholder="Earned" step="0.5" />
+        <span>/</span>
+        <input type="number" id="wiPossible" placeholder="Out of" step="0.5" />
+        <button id="wiAddBtn" class="btn btn-primary btn-xs">Test Score</button>
+        <button id="wiResetBtn" class="btn btn-ghost btn-xs">Reset</button>
+      </div>
+    `;
+
+    const updateCalc = () => {
+      let weightedSum = 0;
+      let totalWeight = 0;
+      let rawEarned = 0;
+      let rawPossible = 0;
+
+      validCats.forEach((cat, idx) => {
+        const extra = whatIfAdditions.filter((w) => w.catIdx === idx);
+        const e = (cat.earned || 0) + extra.reduce((s, x) => s + x.earned, 0);
+        const p = (cat.possible || 0) + extra.reduce((s, x) => s + x.possible, 0);
+        rawEarned += e;
+        rawPossible += p;
+        if (p > 0) {
+          const w = typeof cat.weight === "number" && cat.weight > 0 ? cat.weight : 1;
+          weightedSum += (e / p) * 100 * w;
+          totalWeight += w;
+        }
+      });
+
+      const finalPct = totalWeight > 0 ? weightedSum / totalWeight : (rawPossible > 0 ? (rawEarned / rawPossible) * 100 : null);
+      const resEl = document.getElementById("whatIfResult");
+      if (resEl && finalPct !== null) {
+        resEl.textContent = whatIfAdditions.length > 0 ? `Projected: ${finalPct.toFixed(1)}%` : `Current: ${finalPct.toFixed(1)}%`;
+      }
+    };
+
+    updateCalc();
+    document.getElementById("wiAddBtn")?.addEventListener("click", () => {
+      const catIdx = Number(document.getElementById("wiCatSelect").value);
+      const earned = parseFloat(document.getElementById("wiEarned").value);
+      const possible = parseFloat(document.getElementById("wiPossible").value);
+      if (Number.isNaN(earned) || Number.isNaN(possible) || possible <= 0) return;
+      whatIfAdditions.push({ catIdx, earned, possible });
+      updateCalc();
+      renderCategories(categories, null, true);
+    });
+    document.getElementById("wiResetBtn")?.addEventListener("click", () => {
+      whatIfAdditions = [];
+      updateCalc();
+      renderCategories(categories, null, true);
+    });
+  }
+
+  function renderCategories(categories, debugInfo, skipWhatIfInit) {
+    if (!skipWhatIfInit) renderWhatIf(categories);
     bodyEl.innerHTML = "";
     let totalAssigns = 0;
     for (const cat of categories) {
@@ -677,18 +806,71 @@ async function openGradeDetailModal(courseObj, gradeClass) {
   }
 }
 
+function renderSchedule() {
+  if (!scheduleList) return;
+  scheduleList.innerHTML = "";
+  const items = allSchedule?.items || [];
+  if (!allSchedule || items.length === 0) {
+    scheduleList.innerHTML = `
+      <div class="empty-box">
+        <h3>No schedule scanned yet</h3>
+        <p>Keep your <strong>My Pinecrest</strong> tab open and click <strong>Scan Schedule</strong> above.</p>
+      </div>`;
+    return;
+  }
+
+  scheduleMeta.textContent = `${allSchedule.dateLabel || "Today"} • Synced from ${allSchedule.site} (${formatTimeAgo(allSchedule.scannedAt)}) • ${items.length} classes`;
+
+  function parseMinutes(tStr) {
+    const m = String(tStr || "").match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (!m) return null;
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const ampm = (m[3] || "").toUpperCase();
+    if (ampm === "PM" && h < 12) h += 12;
+    if (ampm === "AM" && h === 12) h = 0;
+    return h * 60 + min;
+  }
+
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  for (const item of items) {
+    const row = document.createElement("div");
+    const sMin = parseMinutes(item.start);
+    const eMin = parseMinutes(item.end);
+    const isNow = sMin !== null && eMin !== null && nowMin >= sMin && nowMin <= eMin;
+    row.className = `schedule-row ${isNow ? "is-now" : ""}`;
+
+    const metaParts = [item.block, item.teacher, item.room ? `Room ${item.room}` : ""].filter(Boolean).join(" • ");
+    row.innerHTML = `
+      <div class="schedule-time"></div>
+      <div style="flex:1;">
+        <div class="schedule-course"></div>
+        <div class="schedule-meta"></div>
+      </div>
+      ${isNow ? '<span class="badge badge-classwork">Now</span>' : ""}
+    `;
+    row.querySelector(".schedule-time").textContent = item.time || item.block || "Today";
+    row.querySelector(".schedule-course").textContent = item.course;
+    row.querySelector(".schedule-meta").textContent = metaParts || "My Pinecrest";
+    scheduleList.appendChild(row);
+  }
+}
+
 function renderAll() {
   renderCourseStrip();
   renderStatsAndSidebar();
   renderTasks();
   renderCalendar();
+  renderSchedule();
   renderGrades();
 }
 
-async function scanOpenCanvasTab() {
+async function scanOpenCanvasTab(silent = false) {
   rescanBtn.disabled = true;
   rescanText.textContent = "Scanning...";
-  statusBanner.classList.add("hidden");
+  if (!silent) statusBanner.classList.add("hidden");
 
   try {
     const tabs = await chrome.tabs.query({ url: "*://*.instructure.com/*" });
@@ -708,17 +890,33 @@ async function scanOpenCanvasTab() {
       throw new Error(res?.error || "Could not scan Canvas. Make sure you are logged in.");
     }
 
-    allItems = res.items;
+    canvasItems = res.items;
+    syncAllItems();
     await chrome.storage.local.set({ lastScan: res });
     updateHeaderFromScan(res);
     renderAll();
   } catch (err) {
-    statusBanner.textContent = err.message || "Scan failed.";
-    statusBanner.classList.remove("hidden");
+    if (!silent) {
+      statusBanner.textContent = err.message || "Scan failed.";
+      statusBanner.classList.remove("hidden");
+    }
   } finally {
     rescanBtn.disabled = false;
     rescanText.textContent = "Scan Canvas";
   }
+}
+
+async function findBlackbaudTab() {
+  const customHost = customBlackbaudHost.value.trim();
+  if (customHost) { await chrome.storage.local.set({ customBlackbaudHost: customHost }); }
+  const allTabs = await chrome.tabs.query({});
+  const bbTabs = allTabs.filter((t) => {
+    const u = (t.url || "").toLowerCase();
+    if (u.includes("instructure.com")) return false;
+    if (customHost && u.includes(customHost.toLowerCase())) return true;
+    return u.includes("myschoolapp.com") || u.includes("blackbaud");
+  });
+  return bbTabs.find((t) => (t.url || "").toLowerCase().includes("progress") || (t.url || "").toLowerCase().includes("studentmyday")) || bbTabs[0];
 }
 
 async function scanOpenBlackbaudTab() {
@@ -727,25 +925,9 @@ async function scanOpenBlackbaudTab() {
   gradesBanner.classList.add("hidden");
 
   try {
-    const customHost = customBlackbaudHost.value.trim();
-    if (customHost) {
-      await chrome.storage.local.set({ customBlackbaudHost: customHost });
-    }
-
-    const allTabs = await chrome.tabs.query({});
-    const bbTabs = allTabs.filter((t) => {
-      const u = (t.url || "").toLowerCase();
-      if (u.includes("instructure.com")) return false;
-      if (customHost && u.includes(customHost.toLowerCase())) return true;
-      return u.includes("myschoolapp.com") || u.includes("blackbaud");
-    });
-
-    const targetTab =
-      bbTabs.find((t) => (t.url || "").toLowerCase().includes("progress")) ||
-      bbTabs[0];
-
+    const targetTab = await findBlackbaudTab();
     if (!targetTab || !targetTab.id) {
-      throw new Error("No open My Pinecrest / Blackbaud tab found. Open it in a tab first (or enter its domain in the Grades tab).");
+      throw new Error("No open My Pinecrest / Blackbaud tab found. Open it in a tab first.");
     }
 
     const [homeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -765,6 +947,16 @@ async function scanOpenBlackbaudTab() {
       throw new Error(res?.error || "Could not read grades from that Blackbaud tab.");
     }
 
+    if (allGrades?.courses) {
+      const prevMap = {};
+      for (const c of allGrades.courses) {
+        const n = parseFloat(String(c.grade || "").replace("%", ""));
+        if (!Number.isNaN(n)) prevMap[c.course] = n;
+      }
+      previousGrades = prevMap;
+      await chrome.storage.local.set({ previousGrades });
+    }
+
     allGrades = res;
     await chrome.storage.local.set({ lastGrades: res });
     renderGrades();
@@ -780,12 +972,55 @@ async function scanOpenBlackbaudTab() {
   }
 }
 
+async function scanOpenBlackbaudSchedule() {
+  if (!scanScheduleBtn) return;
+  scanScheduleBtn.disabled = true;
+  scanScheduleText.textContent = "Scanning...";
+  scheduleBanner.classList.add("hidden");
+
+  try {
+    const targetTab = await findBlackbaudTab();
+    if (!targetTab || !targetTab.id) {
+      throw new Error("No open My Pinecrest / Blackbaud tab found. Open it in a tab first.");
+    }
+
+    const [homeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    await chrome.tabs.update(targetTab.id, { active: true });
+
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: targetTab.id },
+      files: ["blackbaudScheduleScanner.js"]
+    });
+
+    if (homeTab?.id) {
+      await chrome.tabs.update(homeTab.id, { active: true });
+    }
+
+    const res = results?.[0]?.result;
+    if (!res || !res.ok) {
+      throw new Error(res?.error || "Could not read schedule from My Pinecrest.");
+    }
+
+    allSchedule = res;
+    await chrome.storage.local.set({ lastSchedule: res });
+    renderSchedule();
+    showToast(`Synced ${res.items.length} schedule blocks!`);
+  } catch (err) {
+    scheduleBanner.textContent = err.message || "Could not scan schedule.";
+    scheduleBanner.classList.remove("hidden");
+  } finally {
+    scanScheduleBtn.disabled = false;
+    scanScheduleText.textContent = "Scan Schedule";
+  }
+}
+
 function switchView(viewName) {
   document.querySelectorAll(".view-tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === viewName);
   });
   tasksView.classList.toggle("hidden", viewName !== "tasks");
   calendarView.classList.toggle("hidden", viewName !== "calendar");
+  if (scheduleView) scheduleView.classList.toggle("hidden", viewName !== "schedule");
   gradesView.classList.toggle("hidden", viewName !== "grades");
 }
 
@@ -802,25 +1037,49 @@ function updateHeaderFromScan(scan) {
   }
 }
 
+// Focus Timer logic
+let timerTotalSec = 25 * 60;
+let timerLeftSec = 25 * 60;
+let timerInterval = null;
+
+function updateTimerDisplay() {
+  if (!timerDisplay) return;
+  const m = String(Math.floor(timerLeftSec / 60)).padStart(2, "0");
+  const s = String(timerLeftSec % 60).padStart(2, "0");
+  timerDisplay.textContent = `${m}:${s}`;
+}
+
 async function init() {
   setGreeting();
-  const data = await chrome.storage.local.get(["lastScan", "checkedIds", "lastGrades", "customBlackbaudHost"]);
-  if (Array.isArray(data.checkedIds)) {
-    checkedIds = new Set(data.checkedIds);
-  }
-  if (data.customBlackbaudHost) {
-    customBlackbaudHost.value = data.customBlackbaudHost;
-  }
-  if (data.lastGrades) {
-    allGrades = data.lastGrades;
-  }
+  const data = await chrome.storage.local.get([
+    "lastScan",
+    "checkedIds",
+    "lastGrades",
+    "previousGrades",
+    "lastSchedule",
+    "customTasks",
+    "quickNotes",
+    "customBlackbaudHost"
+  ]);
+  if (Array.isArray(data.checkedIds)) checkedIds = new Set(data.checkedIds);
+  if (Array.isArray(data.customTasks)) customTasks = data.customTasks;
+  if (data.customBlackbaudHost) customBlackbaudHost.value = data.customBlackbaudHost;
+  if (data.lastGrades) allGrades = data.lastGrades;
+  if (data.previousGrades) previousGrades = data.previousGrades;
+  if (data.lastSchedule) allSchedule = data.lastSchedule;
+  if (quickNotesInput && typeof data.quickNotes === "string") quickNotesInput.value = data.quickNotes;
+
   if (data.lastScan && Array.isArray(data.lastScan.items)) {
-    allItems = data.lastScan.items;
+    canvasItems = data.lastScan.items;
+    syncAllItems();
     updateHeaderFromScan(data.lastScan);
     renderAll();
+    const ageMs = Date.now() - new Date(data.lastScan.scannedAt || 0).getTime();
+    if (ageMs > 15 * 60 * 1000) scanOpenCanvasTab(true);
   } else {
+    syncAllItems();
     renderAll();
-    scanOpenCanvasTab();
+    scanOpenCanvasTab(true);
   }
 }
 
@@ -830,8 +1089,86 @@ function showToast(msg) {
   setTimeout(() => toast.classList.add("hidden"), 2000);
 }
 
-rescanBtn.addEventListener("click", scanOpenCanvasTab);
+rescanBtn.addEventListener("click", () => scanOpenCanvasTab(false));
 scanGradesBtn.addEventListener("click", scanOpenBlackbaudTab);
+scanScheduleBtn?.addEventListener("click", scanOpenBlackbaudSchedule);
+
+toggleCustomTaskBtn?.addEventListener("click", () => {
+  customTaskForm?.classList.toggle("hidden");
+  if (!customTaskForm?.classList.contains("hidden")) ctTitle?.focus();
+});
+
+saveCustomTaskBtn?.addEventListener("click", async () => {
+  const title = ctTitle?.value.trim();
+  if (!title) return;
+  const dueVal = ctDue?.value;
+  const dueAt = dueVal ? new Date(`${dueVal}T23:59:00`).toISOString() : null;
+  customTasks.unshift({
+    id: `custom_${Date.now()}`,
+    title,
+    courseName: ctCourse?.value.trim() || "Personal",
+    category: ctCategory?.value || "hw",
+    dueAt,
+    dueLabel: dueVal ? "" : "Personal task",
+    points: null,
+    url: "",
+    isCustom: true
+  });
+  await chrome.storage.local.set({ customTasks });
+  if (ctTitle) ctTitle.value = "";
+  if (ctCourse) ctCourse.value = "";
+  if (ctDue) ctDue.value = "";
+  customTaskForm?.classList.add("hidden");
+  syncAllItems();
+  renderAll();
+  showToast("Custom task added!");
+});
+
+quickNotesInput?.addEventListener("input", () => {
+  if (notesSavedStatus) notesSavedStatus.textContent = "Saving...";
+  chrome.storage.local.set({ quickNotes: quickNotesInput.value }).then(() => {
+    if (notesSavedStatus) notesSavedStatus.textContent = "Saved";
+  });
+});
+
+document.querySelectorAll(".timer-preset").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; if (timerStartBtn) timerStartBtn.textContent = "Start"; }
+    document.querySelectorAll(".timer-preset").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    timerTotalSec = Number(btn.dataset.mins) * 60;
+    timerLeftSec = timerTotalSec;
+    updateTimerDisplay();
+  });
+});
+
+timerStartBtn?.addEventListener("click", () => {
+  if (timerInterval) {
+    clearInterval(timerInterval);
+    timerInterval = null;
+    timerStartBtn.textContent = "Start";
+    return;
+  }
+  timerStartBtn.textContent = "Pause";
+  timerInterval = setInterval(() => {
+    timerLeftSec = Math.max(0, timerLeftSec - 1);
+    updateTimerDisplay();
+    if (timerLeftSec === 0) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+      timerStartBtn.textContent = "Start";
+      if (typeof window.launchConfetti === "function") window.launchConfetti(window.innerWidth / 2, window.innerHeight / 3);
+      showToast("Focus session complete!");
+    }
+  }, 1000);
+});
+
+timerResetBtn?.addEventListener("click", () => {
+  if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+  timerLeftSec = timerTotalSec;
+  if (timerStartBtn) timerStartBtn.textContent = "Start";
+  updateTimerDisplay();
+});
 
 document.querySelectorAll(".cal-mode-btn").forEach((btn) => {
   btn.addEventListener("click", () => {

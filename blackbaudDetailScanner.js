@@ -227,11 +227,13 @@ window.__scanBlackbaudCourseDetail = async function scanBlackbaudCourseDetail(ta
     }
 
     const pctMatch = rowTxt.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+    const weightMatch = rowTxt.match(/Weight\s*([\d.]+)\s*%/i);
     const ptsMatch = rowTxt.match(/Points earned\s*([\d.]+).*?Points possible\s*([\d.]+)/i);
 
     catNames.push({
       name: catName,
       pct: pctMatch ? `${pctMatch[1]}%` : "",
+      weight: weightMatch ? parseFloat(weightMatch[1]) : null,
       earned: ptsMatch ? parseFloat(ptsMatch[1]) : null,
       possible: ptsMatch ? parseFloat(ptsMatch[2]) : null,
       assignments: []

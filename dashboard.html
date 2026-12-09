@@ -28,6 +28,7 @@
         <div class="view-switcher" role="tablist">
           <button class="view-tab active" data-view="tasks">Tasks</button>
           <button class="view-tab" data-view="calendar">Calendar</button>
+          <button class="view-tab" data-view="schedule">Schedule</button>
           <button class="view-tab" data-view="grades">Grades (My Pinecrest)</button>
         </div>
         <button id="bgBtn" class="btn btn-ghost">Background</button>
@@ -72,11 +73,25 @@
       <main class="main-grid">
         <section class="panel tasks-panel">
           <div class="panel-header">
-            <div class="filter-pills" role="tablist">
-              <button class="pill active" data-filter="all">All</button>
-              <button class="pill" data-filter="hw">Homework</button>
-              <button class="pill" data-filter="classwork">Classwork</button>
-              <button class="pill" data-filter="quiz">Tests</button>
+            <div class="filter-row">
+              <div class="filter-pills" role="tablist">
+                <button class="pill active" data-filter="all">All</button>
+                <button class="pill" data-filter="hw">Homework</button>
+                <button class="pill" data-filter="classwork">Classwork</button>
+                <button class="pill" data-filter="quiz">Tests</button>
+              </div>
+              <button id="toggleCustomTaskBtn" class="btn btn-ghost btn-sm">+ Add Task</button>
+            </div>
+            <div id="customTaskForm" class="custom-task-form hidden">
+              <input type="text" id="ctTitle" placeholder="Task title (e.g. Study for Algebra quiz)" />
+              <input type="text" id="ctCourse" placeholder="Class / tag (optional)" />
+              <select id="ctCategory">
+                <option value="hw">Homework</option>
+                <option value="classwork">Classwork</option>
+                <option value="quiz">Test</option>
+              </select>
+              <input type="date" id="ctDue" />
+              <button id="saveCustomTaskBtn" class="btn btn-primary btn-sm">Add</button>
             </div>
             <div class="search-controls">
               <input type="text" id="searchInput" placeholder="Search assignments or courses..." />
@@ -139,6 +154,30 @@
               </div>
             </div>
           </section>
+
+          <section class="panel timer-panel">
+            <div class="sidebar-title-row">
+              <h2>Focus Timer</h2>
+              <div class="timer-presets">
+                <button class="btn btn-ghost btn-xs timer-preset active" data-mins="25">25m</button>
+                <button class="btn btn-ghost btn-xs timer-preset" data-mins="15">15m</button>
+                <button class="btn btn-ghost btn-xs timer-preset" data-mins="5">5m</button>
+              </div>
+            </div>
+            <div id="timerDisplay" class="timer-display">25:00</div>
+            <div class="timer-controls">
+              <button id="timerStartBtn" class="btn btn-primary btn-sm">Start</button>
+              <button id="timerResetBtn" class="btn btn-ghost btn-sm">Reset</button>
+            </div>
+          </section>
+
+          <section class="panel notes-panel">
+            <div class="sidebar-title-row">
+              <h2>Quick Notes</h2>
+              <span id="notesSavedStatus" class="sidebar-desc" style="margin:0;">Saved</span>
+            </div>
+            <textarea id="quickNotesInput" class="quick-notes-area" rows="4" placeholder="Jot down reminders, locker combo, or study notes..."></textarea>
+          </section>
         </aside>
       </main>
     </div>
@@ -179,13 +218,30 @@
       </div>
     </div>
 
+    <!-- SCHEDULE VIEW (MY PINECREST STUDENT: MY DAY) -->
+    <div id="scheduleView" class="hidden">
+      <section class="panel grades-panel">
+        <div class="grades-header">
+          <div>
+            <h2>My Day Schedule</h2>
+            <p id="scheduleMeta" class="sidebar-desc">From My Pinecrest → Student: My Day → Schedule</p>
+          </div>
+          <button id="scanScheduleBtn" class="btn btn-primary btn-sm">
+            <span id="scanScheduleText">Scan Schedule</span>
+          </button>
+        </div>
+        <div id="scheduleBanner" class="status-banner hidden"></div>
+        <div id="scheduleList" class="schedule-list"></div>
+      </section>
+    </div>
+
     <!-- GRADES VIEW (MY PINECREST / BLACKBAUD) -->
     <div id="gradesView" class="hidden">
       <section class="panel grades-panel">
         <div class="grades-header">
           <div>
             <h2>My Pinecrest (Blackbaud) Grades</h2>
-            <p id="gradesMeta" class="sidebar-desc">Open your My Pinecrest / Blackbaud Progress page in a tab and click <strong>Scan Blackbaud Grades</strong>.</p>
+            <p id="gradesMeta" class="sidebar-desc">Open your My Pinecrest / Blackbaud tab and click <strong>Scan Blackbaud Grades</strong> (it will switch to Progress &amp; click Show automatically).</p>
           </div>
           <div class="grades-actions">
             <input type="text" id="customBlackbaudHost" placeholder="Optional custom domain (e.g. pinecrest.myschoolapp.com)" class="custom-host-input" />
@@ -211,6 +267,7 @@
         </div>
       </div>
 
+      <div id="whatIfBox" class="whatif-box hidden"></div>
       <div id="gdBody" class="gd-body"></div>
     </div>
   </div>

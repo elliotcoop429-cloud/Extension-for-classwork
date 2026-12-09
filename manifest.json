@@ -1,7 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Canvas HW & Classwork Scanner",
-  "version": "1.4.1",
+  "version": "1.5.0",
+  "chrome_url_overrides": {
+    "newtab": "dashboard.html"
+  },
   "description": "Scans Canvas for Homework, Classwork, and Tests, and scans My Pinecrest (Blackbaud) for grades.",
   "permissions": [
     "activeTab",
